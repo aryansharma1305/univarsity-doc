@@ -34,9 +34,21 @@ MIGRATIONS_ADDED=0
 LATEST_MIGRATION=20261203090000_student_nationality
 MIN_FREE_GIB=8
 
-case "$SHA$ZIP_DIGEST$RUN_ID${EXPECT[api]}${EXPECT[web]}${EXPECT[tools]}${EXPECT[worker]}" in
-  *FILL*) echo "ABORT: fill in SHA, ZIP_DIGEST, RUN_ID and the four image digests from the CI artifact"; exit 1;;
+# First run for a release: use --discover. It verifies the artifact and loads the images
+# (additive only), prints the engine image IDs as release.env, and stops. Paste those four
+# values into EXPECT and run again without --discover for the full preparation.
+DISCOVER=0
+[ "${1:-}" = "--discover" ] && DISCOVER=1
+
+case "$SHA$ZIP_DIGEST$RUN_ID" in
+  *FILL*) echo "ABORT: fill in SHA, ZIP_DIGEST and RUN_ID from the CI artifact"; exit 1;;
 esac
+if [ "$DISCOVER" = 0 ]; then
+  case "${EXPECT[api]}${EXPECT[web]}${EXPECT[tools]}${EXPECT[worker]}" in
+    *FILL*) echo "ABORT: EXPECT is unfilled. Run once with --discover, then paste the four"
+            echo "       engine image IDs it prints into EXPECT and run again."; exit 1;;
+  esac
+fi
 [ "${#SHA}" = 40 ] || { echo "ABORT: SHA must be the full 40-character merge commit"; exit 1; }
 [ -d "$OLD" ] || { echo "ABORT: $OLD does not exist — set OLD to the release directory now in production"; exit 1; }
 
@@ -77,14 +89,33 @@ z.extractall(d/'release')
 PY
 (cd "$D/release" && sha256sum -c SHA256SUMS)
 python3 -c "import json;m=json.load(open('$D/release/images.json'));assert m['commit']=='$SHA',m['commit'];assert m['architecture']=='linux/amd64';print('images.json commit',m['commit'],m['architecture'])"
-# The hand-filled EXPECT values must agree with the artifact's own record.
-python3 - "$D/release/images.json" "${EXPECT[api]}" "${EXPECT[web]}" "${EXPECT[tools]}" "${EXPECT[worker]}" <<'PY'
+# Every image in the artifact must be linux/amd64, and the manifest must name this run.
+# images.json records the *index* identity of each image ("id"); the engine reports its own
+# config digest after loading, so EXPECT is compared later against the loaded images, never
+# against this file.
+python3 - "$D/release/images.json" "$SHA" "$RUN_ID" <<'PY'
 import json,sys
-m=json.load(open(sys.argv[1]))['images']
-for role,want in zip(('api','web','tools','worker'), sys.argv[2:]):
-    got=m[role].get('configID') or m[role].get('Id')
-    assert got==want, f'{role}: images.json {got} != pinned {want}'
-print('pinned image digests match images.json')
+d=json.load(open(sys.argv[1])); sha,run=sys.argv[2],sys.argv[3]
+assert d["commit"]==sha, f"images.json commit {d['commit']} != {sha}"
+assert str(d["runId"])==run, f"images.json runId {d['runId']} != {run}"
+assert d["architecture"]=="linux/amd64", d["architecture"]
+for role in ("api","web","tools","worker"):
+    i=d["images"][role]
+    assert i["architecture"]=="amd64" and i["os"]=="linux", f"{role}: {i['os']}/{i['architecture']}"
+    print(f"  images.json {role}: {i['id']}  ({i['os']}/{i['architecture']})")
+print("images.json: commit, run and linux/amd64 confirmed for all four images")
+PY
+# rehearsal.json is CI's own evidence that this exact artifact was load- and rollback-tested.
+python3 - "$D/release/rehearsal.json" "$SHA" "$EXPECT_BEFORE" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1])); sha,expect=sys.argv[2],int(sys.argv[3])
+assert d["commit"]==sha, d["commit"]
+fin,failed=(int(x) for x in d["migrations"].split("|"))
+assert fin==expect and failed==0, d["migrations"]
+for k in ("brokenImageRefused","failedProxyStayedStopped","retainedImageIdsRestored",
+          "tableFingerprintsEqual","privateObjectsReadable","productionSmokePassed"):
+    assert d[k] is True, k
+print(f"rehearsal.json: {fin} migrations, 0 failed; rollback by exact image ID rehearsed and passed")
 PY
 
 step "3. scripts, verify + load"
@@ -115,9 +146,23 @@ d=sys.argv[1]; m=json.load(open(f'{d}/classic-engine/classic-image-mapping.json'
 open(f'{d}/release.env','w').write(''.join(f'NEW_{k.upper()}={m[k]["configID"]}\n' for k in ('api','web','tools','worker')))
 PY
 cat "$D/release.env"
+if [ "$DISCOVER" = 1 ]; then
+  for k in api web tools worker; do
+    v=$(sed -n "s/^NEW_${k^^}=//p" "$D/release.env")
+    docker image inspect -f "$k {{.Id}} {{.Architecture}} user={{.Config.User}}" "$v"
+  done
+  echo
+  echo "DISCOVER COMPLETE — images loaded, nothing else changed. Review the four values above,"
+  echo "paste them into EXPECT at the top of this script, and run it again without --discover."
+  exit 0
+fi
 for k in api web tools worker; do
   v=$(sed -n "s/^NEW_${k^^}=//p" "$D/release.env")
-  [ "$v" = "${EXPECT[$k]}" ] || { echo "ABORT: $k loaded $v != expected ${EXPECT[$k]}"; exit 1; }
+  [ "$v" = "${EXPECT[$k]}" ] || {
+    echo "ABORT: $k loaded $v != expected ${EXPECT[$k]}"
+    echo "  If EXPECT was copied from images.json, note that the engine reports its own config"
+    echo "  digest. Re-run with --discover, review the printed values, and re-pin EXPECT."
+    exit 1; }
   docker image inspect -f "$k {{.Id}} {{.Architecture}} user={{.Config.User}}" "$v"
 done
 echo "loaded image IDs = CI-recorded config digests for $REL (worker image loaded but NOT deployed:"
