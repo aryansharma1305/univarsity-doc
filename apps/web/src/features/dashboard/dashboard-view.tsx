@@ -22,10 +22,9 @@ import { dashboardSchema } from '@docversity/validation';
 import { useAcademicSessions } from '@/features/academic-sessions/api';
 import { FilterSelect } from '@/components/data/filter-select';
 import { PageHeader } from '@/components/data/page-header';
-import { EmptyState, ErrorState } from '@/components/data/states';
+import { ErrorState } from '@/components/data/states';
 import { useSessionUser } from '@/components/providers/session-context';
 import { apiRequest } from '@/lib/api';
-import { formatDateTime } from '@/lib/format';
 
 function StatCard({
   label,
@@ -217,40 +216,6 @@ export function DashboardView() {
               <div className="xl:col-span-2">
                 <PendingWork workload={workload} filtered={selected !== null} />
               </div>
-            )}
-            {query.data?.recentActivity !== null && (
-              <section aria-labelledby="activity-heading" className="xl:col-span-3">
-                <h2 id="activity-heading" className="text-section-title mb-3 text-navy-950">
-                  Recent activity
-                  {allSessions && (
-                    <span className="ml-2 text-xs font-normal text-muted-foreground">
-                      {allSessions}
-                    </span>
-                  )}
-                </h2>
-                {query.isPending ? (
-                  <Skeleton className="h-40 w-full" />
-                ) : query.data.recentActivity.length === 0 ? (
-                  <EmptyState
-                    title="No activity yet"
-                    description="Changes to departments, programs, sessions and students will be listed here."
-                  />
-                ) : (
-                  <ol className="divide-y divide-border rounded-xl border border-border bg-card">
-                    {query.data.recentActivity.map((item) => (
-                      <li
-                        key={item.id}
-                        className="flex flex-col gap-0.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
-                      >
-                        <span className="text-sm text-foreground">{item.summary}</span>
-                        <span className="text-meta shrink-0">
-                          {item.actor ?? 'System'} · {formatDateTime(item.createdAt)}
-                        </span>
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </section>
             )}
           </div>
         </>

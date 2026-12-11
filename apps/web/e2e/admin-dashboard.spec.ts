@@ -159,7 +159,10 @@ test('dashboard loading and empty states remain honest', async ({ page }) => {
   });
   release?.();
   await expect(page.getByRole('region', { name: 'Totals' })).toHaveAttribute('aria-busy', 'false');
-  await expect(page.getByText('No activity yet')).toBeVisible();
+  // The audit feed was removed from the dashboard (PR #74): the honest empty state is now the
+  // zeroed enrolment panel, and the feed must no longer be rendered at all.
+  await expect(page.getByText('No active registrations yet.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Recent activity' })).toHaveCount(0);
   await capture(page, 'ui02-empty-desktop');
 });
 

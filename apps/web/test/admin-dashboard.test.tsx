@@ -196,7 +196,8 @@ describe('UI-02 navigation and dashboard', () => {
     // Readable but not actionable for this account (no studentMessages.respond): not its work.
     expect(screen.queryByLabelText('0 pending student messages')).not.toBeInTheDocument();
     expect(screen.queryByText('Payment submissions')).not.toBeInTheDocument();
-    expect(screen.getByText('No activity yet')).toBeVisible();
+    // The audit feed was removed from the dashboard: staff read it in the audit log, not here.
+    expect(screen.queryByRole('heading', { name: 'Recent activity' })).not.toBeInTheDocument();
   });
 
   it('shows record totals and enrolment by course and session, and filters by session', async () => {
